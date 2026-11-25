@@ -9,7 +9,9 @@ const DEFAULTS: Record<BoardObject['type'], Rect & Partial<TextObject>> = {
   'circle': { x: 0, y: 0, width: GRID_SIZE * 6, height: GRID_SIZE * 6 },
 }
 
-type ObjectChanges = Partial<Rect> & StyleChanges & { text?: string }
+type Board = { id: string; name: string }
+
+type ObjectChanges =Partial<Rect> & StyleChanges & { text?: string }
 
 // Changes are sent to the backend after a short pause, so dragging or typing
 // does not send one request per pixel or letter.
@@ -22,14 +24,30 @@ const pendingChanges = new Map<string, { changes: ObjectChanges; timer: ReturnTy
 export function useBoard() {
   const api = $fetch.create({ baseURL: useRuntimeConfig().public.apiBase })
   const objects = useState<BoardObject[]>('objects', () => [])
+  const boards = useState<Board[]>('boards', () => [])
+  const boardId = useState<string | null>('boardId', () => null)
 
+  // At the start the oldest board is the one shown.
   async function load() {
-    objects.value = await api<BoardObject[]>('/objects')
+    boards.value = await api<Board[]>('/boards')
+    const [board] = boards.value
+    if (board) await selectBoard(board.id)
+  }
+
+  async function selectBoard(id: string) {
+    boardId.value = id
+    objects.value = await api<BoardObject[]>(`/boards/${id}/objects`)
+  }
+
+  async function createBoard(name: string) {
+    const board = await api<Board>('/boards', { method: 'POST', body: { name } })
+    boards.value = [...boards.value, board]
+    await selectBoard(board.id)
   }
 
   function insert(object: BoardObject) {
     objects.value = [...objects.value, object]
-    api('/objects', { method: 'POST', body: object })
+    api(`/boards/${boardId.value}/objects`, { method: 'POST', body: object })
   }
 
   function addObject(template: ObjectTemplate, centerX: number, centerY: number) {
@@ -88,5 +106,5 @@ export function useBoard() {
     updateObject(id, changes)
   }
 
-  return { objects: readonly(objects), load, addObject, addCopy, removeObject, moveObject, resizeObject, updateText, updateStyle }
+  return { objects: readonly(objects), boards: readonly(boards), boardId: readonly(boardId), load, selectBoard, createBoard, addObject, addCopy, removeObject, moveObject, resizeObject, updateText, updateStyle }
 }

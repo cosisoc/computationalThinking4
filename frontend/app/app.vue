@@ -10,7 +10,7 @@ const VARIANTS: Record<BoardObject['type'], Component> = {
   'circle': CircleShape,
 }
 
-const { objects, load, addObject, resizeObject, updateText, updateStyle } = useBoard()
+const { objects, boardId, load, addObject, resizeObject, updateText, updateStyle } = useBoard()
 await callOnce(load)
 
 // Local UI state of this user; it is not part of the shared board state.
@@ -21,6 +21,12 @@ const editingId = ref<string | null>(null)
 
 const gesture = useObjectGesture(scale)
 useShortcuts(selectedId, editingId)
+
+// A selection only makes sense on the board it was made on.
+watch(boardId, () => {
+  selectedId.value = null
+  editingId.value = null
+})
 
 const selectedObject = computed(() => objects.value.find(object => object.id === selectedId.value))
 
@@ -75,4 +81,5 @@ function onEdit(object: BoardObject) {
     @change="changes => updateStyle(selectedObject!.id, changes)"
   />
   <ObjectToolbar @add="onAdd" />
+  <BoardSwitcher />
 </template>
