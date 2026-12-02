@@ -1,13 +1,22 @@
 import type { Board } from '~/types/board'
+import type { User } from '~/types/user'
 
 // The list of boards for the overview. Every change goes through one of the functions below,
 // just like useBoard does for the objects on one board.
 export function useBoards() {
-  const api = $fetch.create({ baseURL: useRuntimeConfig().public.apiBase })
+  // credentials: the login cookie goes along, so the backend knows whose boards to list.
+  const api = $fetch.create({ baseURL: useRuntimeConfig().public.apiBase, credentials: 'include' })
   const boards = useState<Board[]>('boards', () => [])
 
+  // Logged out, there are no boards to show.
   async function load() {
-    boards.value = await api<Board[]>('/boards')
+    try {
+      boards.value = await api<Board[]>('/boards')
+    }
+    catch (error) {
+      if ((error as { statusCode?: number }).statusCode !== 401) throw error
+      boards.value = []
+    }
   }
 
   // Returns undefined if the board does not exist.
@@ -38,5 +47,20 @@ export function useBoards() {
     api(`/boards/${id}`, { method: 'DELETE' })
   }
 
-  return { boards: readonly(boards), load, getBoard, addBoard, renameBoard, removeBoard }
+  // Returns false if nobody with this email has logged in yet.
+  async function addMember(boardId: string, email: string) {
+    try {
+      const member = await api<User>(`/boards/${boardId}/members`, { method: 'POST', body: { email } })
+      boards.value = boards.value.map(board => (board.id === boardId && !board.members?.some(m => m.id === member.id)
+        ? { ...board, members: [...(board.members ?? []), member] }
+        : board))
+      return true
+    }
+    catch (error) {
+      if ((error as { statusCode?: number }).statusCode === 404) return false
+      throw error
+    }
+  }
+
+  return { boards: readonly(boards), load, getBoard, addBoard, renameBoard, removeBoard, addMember }
 }

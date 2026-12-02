@@ -2,7 +2,8 @@ import { createClient } from '@supabase/supabase-js'
 
 // The backend treats objects as plain JSON; it only relies on every object having an id.
 export type BoardObject = { id: string } & Record<string, unknown>
-export type Board = { id: string; name: string; createdAt: string }
+export type Profile = { id: string; email: string; name: string; avatarUrl?: string }
+export type Board = { id: string; name: string; createdAt: string; members?: Profile[] }
 
 // This module is the only place that knows about the database.
 // The secret key stays in the backend; it must never reach the browser.
@@ -12,7 +13,7 @@ const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SE
 const DUPLICATE_KEY = '23505'
 
 // Field names the frontend uses that are named differently in the tables.
-const COLUMNS: Record<string, string> = { fontSize: 'font_size', createdAt: 'created_at' }
+const COLUMNS: Record<string, string> = { fontSize: 'font_size', createdAt: 'created_at', avatarUrl: 'avatar_url' }
 const FIELDS = Object.fromEntries(Object.entries(COLUMNS).map(([field, column]) => [column, field]))
 
 function toRow(object: Record<string, unknown>) {
@@ -30,10 +31,16 @@ function fromObjectRow({ board_id, created_at, ...row }: Record<string, unknown>
   return fromRow(row) as BoardObject
 }
 
-export async function listBoards() {
-  const { data, error } = await supabase.from('boards').select().order('created_at', { ascending: false })
+// Only the boards the user is a member of, each with all of its members.
+// `mine` joins board_members once more, just to filter on the user; it is not returned.
+export async function listBoards(userId: string) {
+  const { data, error } = await supabase
+    .from('boards')
+    .select('*, members:profiles(*), mine:board_members!inner(user_id)')
+    .eq('mine.user_id', userId)
+    .order('created_at', { ascending: false })
   if (error) throw new Error(error.message)
-  return data.map(row => fromRow(row) as Board)
+  return data.map(({ members, mine, ...row }) => ({ ...fromRow(row), members: members.map(fromRow) }) as Board)
 }
 
 export async function getBoard(id: string) {
@@ -88,4 +95,24 @@ export async function deleteObject(id: string) {
   const { data, error } = await supabase.from('objects').delete().eq('id', id).select()
   if (error) throw new Error(error.message)
   return data.length > 0
+}
+
+// Called after every login, so name and avatar stay as Google has them.
+export async function upsertProfile(profile: Profile) {
+  const { error } = await supabase.from('profiles').upsert(toRow(profile))
+  if (error) throw new Error(error.message)
+}
+
+export async function findProfileByEmail(email: string) {
+  const { data, error } = await supabase.from('profiles').select().eq('email', email).maybeSingle()
+  if (error) throw new Error(error.message)
+  return data ? (fromRow(data) as Profile) : undefined
+}
+
+// Adding someone who is already a member changes nothing.
+export async function addMember(boardId: string, userId: string) {
+  const { error } = await supabase
+    .from('board_members')
+    .upsert({ board_id: boardId, user_id: userId }, { ignoreDuplicates: true })
+  if (error) throw new Error(error.message)
 }
