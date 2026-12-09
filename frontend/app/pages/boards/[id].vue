@@ -11,9 +11,10 @@ const VARIANTS: Record<BoardObject['type'], Component> = {
   'circle': CircleShape,
 }
 
-const { objects, load, addObject, resizeObject, updateText, updateStyle } = useBoard()
+const { objects, load, leave, addObject, resizeObject, updateText, updateStyle } = useBoard()
 const board = await useBoards().getBoard(useRoute().params.id as string)
 if (board) await load(board.id)
+onUnmounted(leave)
 
 // Local UI state of this user; it is not part of the shared board state.
 const scale = ref(1)
