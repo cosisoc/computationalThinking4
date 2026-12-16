@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { onlineUsers } from './live.js'
 import { type Env, requireBoardMember } from './middleware.js'
 import { addMember, deleteBoard, findProfileByEmail, getBoard, insertBoard, listBoards, listObjects, renameBoard } from './storage.js'
 
@@ -10,8 +11,10 @@ export const boards = new Hono<Env>()
 // Every route with a board id is only for members of that board.
 boards.use('/:id/*', requireBoardMember)
 
+// online: who is on the board right now, so the overview can show it.
 boards.get('/', async (c) => {
-  return c.json(await listBoards(c.get('user').id))
+  const list = await listBoards(c.get('user').id)
+  return c.json(list.map(board => ({ ...board, online: onlineUsers(board.id) })))
 })
 
 boards.post('/', async (c) => {

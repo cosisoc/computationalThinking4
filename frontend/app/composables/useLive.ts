@@ -1,17 +1,17 @@
-import type { Command } from '~/types/command'
+import type { ClientMessage, ServerMessage } from '~/types/presence'
 
 // One live connection at a time: the board that is open right now.
 let socket: WebSocket | null = null
 
-// The only place that knows about the WebSocket. Everyone else just sends and receives commands.
+// The only place that knows about the WebSocket. Everyone else just sends and receives messages.
 // The browser sends the login cookies along with the handshake, so the backend knows who connects.
 export function useLive() {
   // Resolves once the connection is open (or failed), so nothing sent right after gets lost.
-  function connect(boardId: string, onCommand: (command: Command) => void) {
+  function connect(boardId: string, onMessage: (message: ServerMessage) => void) {
     disconnect()
     const url = `${useRuntimeConfig().public.apiBase.replace(/^http/, 'ws')}/boards/${boardId}/live`
     const opened = new WebSocket(url)
-    opened.onmessage = event => onCommand(JSON.parse(event.data))
+    opened.onmessage = event => onMessage(JSON.parse(event.data))
     socket = opened
     return new Promise<void>((resolve) => {
       opened.onopen = () => resolve()
@@ -19,9 +19,9 @@ export function useLive() {
     })
   }
 
-  // No reconnect yet: if the connection drops, commands are lost until the page is reloaded.
-  function send(command: Command) {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(command))
+  // No reconnect yet: if the connection drops, messages are lost until the page is reloaded.
+  function send(message: ClientMessage) {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
   }
 
   function disconnect() {

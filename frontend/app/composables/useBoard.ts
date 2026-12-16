@@ -1,5 +1,6 @@
 import type { BoardObject, ObjectTemplate, Rect, StyleChanges, TextObject } from '~/types/canvas-object'
 import type { Command, ObjectChanges } from '~/types/command'
+import type { ServerMessage } from '~/types/presence'
 
 const TEXT_DEFAULTS = { text: '', fontSize: FONT_SIZES.M, bold: false }
 
@@ -17,16 +18,24 @@ const DEFAULTS: Record<BoardObject['type'], Rect & Partial<TextObject>> = {
 export function useBoard() {
   const api = $fetch.create({ baseURL: useRuntimeConfig().public.apiBase, credentials: 'include' })
   const live = useLive()
+  const presence = usePresence()
   const objects = useState<BoardObject[]>('objects', () => [])
 
   // Opens a board. Connect first, then load, so no change made in between is missed.
+  // Messages about objects are handled here, messages about people in usePresence.
   async function load(id: string) {
-    await live.connect(id, apply)
+    await live.connect(id, onMessage)
     objects.value = await api<BoardObject[]>(`/boards/${id}/objects`)
+  }
+
+  function onMessage(message: ServerMessage) {
+    if (message.type === 'add' || message.type === 'update' || message.type === 'remove') apply(message)
+    else presence.apply(message)
   }
 
   function leave() {
     live.disconnect()
+    presence.reset()
   }
 
   function apply(command: Command) {

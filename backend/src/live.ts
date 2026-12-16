@@ -1,84 +1,94 @@
 import type { WSContext, WSEvents } from 'hono/ws'
-import { type BoardObject, deleteObject, insertObject, updateObject } from './storage.js'
+import { type Command, save, toCommand } from './commands.js'
+import type { Member } from './storage.js'
 
-// A command describes one change on a board. Clients send it, the server passes it on unchanged.
-export type Command =
-  | { type: 'add'; object: BoardObject }
-  | { type: 'update'; id: string; changes: Record<string, unknown> }
-  | { type: 'remove'; id: string }
+type Point = { x: number; y: number }
 
-// Only these fields may be changed. Everything else is dropped,
-// otherwise an update with "board_id" would move the object onto another board.
-const EDITABLE = ['x', 'y', 'width', 'height', 'text', 'fontSize', 'bold', 'color']
+// What the others see of one open connection. None of it is saved; it is gone when the connection closes.
+type Peer = {
+  id: string
+  user: Member
+  // In canvas coordinates, so it lands on the same spot for everyone, whatever their scroll and zoom.
+  cursor?: Point
+  // The canvas point in the middle of the screen, and the zoom. Whoever follows this peer copies it.
+  viewport?: Point & { scale: number }
+  // The object this connection has selected. Nobody else may select or change it.
+  selection?: string | null
+}
+type Presence = Pick<Peer, 'cursor' | 'viewport' | 'selection'>
+const PRESENCE = ['cursor', 'viewport', 'selection']
 
-// Updates are saved once nothing changed for SAVE_DELAY, so dragging or typing
-// does not write to the database once per pixel or letter.
-const SAVE_DELAY = 300
-const pendingUpdates = new Map<string, { changes: Record<string, unknown>; timer: ReturnType<typeof setTimeout> }>()
+// Besides the commands, the server tells everyone who comes, goes and what they are doing.
+type ServerMessage =
+  | Command
+  | { type: 'welcome'; you: Peer; peers: Peer[] }
+  | { type: 'join'; peer: Peer }
+  | { type: 'leave'; id: string }
+  | { type: 'presence'; id: string; changes: Presence }
 
-// One room per board: every open connection to that board.
-const rooms = new Map<string, Set<WSContext>>()
+// One room per board: every open connection to that board, by connection id.
+const rooms = new Map<string, Map<string, { ws: WSContext; peer: Peer }>>()
 
-// The handlers for one connection to the board boardId.
-export function joinRoom(boardId: string): WSEvents {
+// Who is on the board right now. Someone with two tabs open counts once.
+export function onlineUsers(boardId: string) {
+  return [...new Set([...(rooms.get(boardId)?.values() ?? [])].map(({ peer }) => peer.user.id))]
+}
+
+// The handlers for one connection of user to the board boardId.
+export function joinRoom(boardId: string, user: Member): WSEvents {
+  // One user can be here twice (two tabs), so each connection gets its own id.
+  const peer: Peer = { id: crypto.randomUUID(), user }
   return {
+    // Newcomers learn who is already here, everyone else learns who came.
     onOpen(_event, ws) {
-      if (!rooms.has(boardId)) rooms.set(boardId, new Set())
-      rooms.get(boardId)!.add(ws)
+      if (!rooms.has(boardId)) rooms.set(boardId, new Map())
+      const room = rooms.get(boardId)!
+      send(ws, { type: 'welcome', you: peer, peers: [...room.values()].map(other => other.peer) })
+      room.set(peer.id, { ws, peer })
+      broadcast(boardId, { type: 'join', peer }, peer.id)
     },
     onMessage(event, ws) {
-      const command = toCommand(JSON.parse(String(event.data)))
-      if (!command) return
-      broadcast(boardId, command, ws)
+      const message = JSON.parse(String(event.data))
+      if (message.type === 'presence') return updatePresence(boardId, peer, ws, message.changes)
+      const command = toCommand(message)
+      // A locked object only changes for whoever has it selected.
+      if (!command || (command.type !== 'add' && lockedByOther(boardId, command.id, peer.id))) return
+      broadcast(boardId, command, peer.id)
       save(boardId, command)
     },
-    onClose(_event, ws) {
-      rooms.get(boardId)?.delete(ws)
-      if (rooms.get(boardId)?.size === 0) rooms.delete(boardId)
+    // Leaving also frees whatever this connection had selected.
+    onClose() {
+      const room = rooms.get(boardId)
+      room?.delete(peer.id)
+      if (room?.size === 0) rooms.delete(boardId)
+      broadcast(boardId, { type: 'leave', id: peer.id }, peer.id)
     },
   }
 }
 
-// Checks what a client sent; returns undefined for anything that is not a valid command.
-function toCommand(message: Record<string, unknown>): Command | undefined {
-  if (message.type === 'add' && typeof (message.object as BoardObject)?.id === 'string') {
-    return { type: 'add', object: message.object as BoardObject }
+function updatePresence(boardId: string, peer: Peer, ws: WSContext, changes: Record<string, unknown>) {
+  const accepted: Presence = Object.fromEntries(Object.entries(changes).filter(([key]) => PRESENCE.includes(key)))
+  // First come, first served: if someone else got the object first, the sender is told what it really has.
+  if (accepted.selection && lockedByOther(boardId, accepted.selection, peer.id)) {
+    delete accepted.selection
+    send(ws, { type: 'presence', id: peer.id, changes: { selection: peer.selection ?? null } })
   }
-  if (message.type === 'update' && typeof message.id === 'string') {
-    const changes = Object.entries(message.changes as Record<string, unknown>).filter(([key]) => EDITABLE.includes(key))
-    return { type: 'update', id: message.id, changes: Object.fromEntries(changes) }
-  }
-  if (message.type === 'remove' && typeof message.id === 'string') return { type: 'remove', id: message.id }
-  return undefined
+  if (Object.keys(accepted).length === 0) return
+  Object.assign(peer, accepted)
+  broadcast(boardId, { type: 'presence', id: peer.id, changes: accepted }, peer.id)
+}
+
+function lockedByOther(boardId: string, objectId: string, peerId: string) {
+  return [...(rooms.get(boardId)?.values() ?? [])].some(({ peer }) => peer.id !== peerId && peer.selection === objectId)
+}
+
+function send(ws: WSContext, message: ServerMessage) {
+  ws.send(JSON.stringify(message))
 }
 
 // To everyone else on the board right away; the sender already shows the change.
-function broadcast(boardId: string, command: Command, sender: WSContext) {
-  const message = JSON.stringify(command)
-  for (const ws of rooms.get(boardId) ?? []) {
-    if (ws !== sender) ws.send(message)
+function broadcast(boardId: string, message: ServerMessage, senderId: string) {
+  for (const { ws, peer } of rooms.get(boardId)?.values() ?? []) {
+    if (peer.id !== senderId) send(ws, message)
   }
-}
-
-// Nobody waits for the database, so a failed save is only logged instead of crashing the server.
-function save(boardId: string, command: Command) {
-  if (command.type === 'add') insertObject(boardId, command.object).catch(console.error)
-  if (command.type === 'update') scheduleUpdate(boardId, command.id, command.changes)
-  if (command.type === 'remove') {
-    clearTimeout(pendingUpdates.get(command.id)?.timer)
-    pendingUpdates.delete(command.id)
-    deleteObject(boardId, command.id).catch(console.error)
-  }
-}
-
-// Collects the changes per object and saves them together once nothing changed for SAVE_DELAY.
-function scheduleUpdate(boardId: string, id: string, changes: Record<string, unknown>) {
-  const pending = pendingUpdates.get(id)
-  clearTimeout(pending?.timer)
-  const merged = { ...pending?.changes, ...changes }
-  const timer = setTimeout(() => {
-    pendingUpdates.delete(id)
-    updateObject(boardId, id, merged).catch(console.error)
-  }, SAVE_DELAY)
-  pendingUpdates.set(id, { changes: merged, timer })
 }

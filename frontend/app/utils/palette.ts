@@ -21,3 +21,12 @@ export const COLOR_PALETTES: Partial<Record<string, Record<string, string>>> = {
 }
 
 export const FONT_SIZES = { S: 14, M: 18, L: 24, XL: 32 } as const
+
+// Every person gets one color for their cursor and frame: the same in every tab and on every board.
+const PEER_COLORS = ['#e11d48', '#2563eb', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#4d7c0f']
+
+export function peerColor(userId: string) {
+  let hash = 0
+  for (const char of userId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+  return PEER_COLORS[hash % PEER_COLORS.length]!
+}

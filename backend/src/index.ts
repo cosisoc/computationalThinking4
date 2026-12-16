@@ -5,11 +5,11 @@ import { cors } from 'hono/cors'
 import { auth, FRONTEND_URL } from './auth.js'
 import { boards } from './boards.js'
 import { joinRoom } from './live.js'
-import { requireLogin } from './middleware.js'
+import { type Env, requireLogin } from './middleware.js'
 
 const PORT = 3001
 
-const app = new Hono()
+const app = new Hono<Env>()
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app })
 
 // The frontend runs on another port, so the browser needs permission to call this API.
@@ -25,7 +25,7 @@ app.route('/boards', boards)
 
 // The live connection opens with a normal HTTP request (the handshake). It lives under /boards/:id/,
 // so the middleware above checks that request too: only logged-in members of the board get in.
-app.get('/boards/:id/live', upgradeWebSocket(c => joinRoom(c.req.param('id')!)))
+app.get('/boards/:id/live', upgradeWebSocket(c => joinRoom(c.req.param('id')!, c.get('user'))))
 
 const server = serve({ fetch: app.fetch, port: PORT }, info => {
   console.log(`Backend running on http://localhost:${info.port}`)

@@ -12,6 +12,7 @@ const VARIANTS: Record<BoardObject['type'], Component> = {
 }
 
 const { objects, load, leave, addObject, resizeObject, updateText, updateStyle } = useBoard()
+const { peers, selectedId, lockedBy, share, shareSelection } = usePresence()
 const board = await useBoards().getBoard(useRoute().params.id as string)
 if (board) await load(board.id)
 onUnmounted(leave)
@@ -19,8 +20,20 @@ onUnmounted(leave)
 // Local UI state of this user; it is not part of the shared board state.
 const scale = ref(1)
 const offset = ref({ x: 0, y: 0 })
-const selectedId = ref<string | null>(null)
 const editingId = ref<string | null>(null)
+const { following, toggle: toggleFollow, stop: stopFollow } = useFollow(offset, scale)
+
+// The others see what this user has selected (it is locked for them) and where they look (to follow).
+watch(selectedId, id => shareSelection(id))
+watch([offset, scale], () => share({ viewport: { ...toCanvas(window.innerWidth / 2, window.innerHeight / 2), scale: scale.value } }), { immediate: true })
+
+function toCanvas(screenX: number, screenY: number) {
+  return { x: (screenX - offset.value.x) / scale.value, y: (screenY - offset.value.y) / scale.value }
+}
+
+function onPointerMove(event: PointerEvent) {
+  share({ cursor: toCanvas(event.clientX, event.clientY) })
+}
 
 const gesture = useObjectGesture(scale)
 useShortcuts(selectedId, editingId)
@@ -62,8 +75,8 @@ function onEdit(object: BoardObject) {
       <NuxtLink to="/">Zur Übersicht</NuxtLink>
     </Button>
   </div>
-  <div v-else>
-    <InfiniteCanvas v-model:scale="scale" v-model:offset="offset" @pointerdown="selectedId = null">
+  <div v-else @pointermove="onPointerMove">
+    <InfiniteCanvas v-model:scale="scale" v-model:offset="offset" @pointerdown="selectedId = null" @pan="stopFollow">
       <component
         :is="VARIANTS[object.type]"
         v-for="object in objects"
@@ -77,6 +90,10 @@ function onEdit(object: BoardObject) {
         @text="(text: string) => updateText(object.id, text)"
         @resize="(rect: Rect) => resizeObject(object.id, rect)"
       />
+      <template v-for="object in objects" :key="`locked-${object.id}`">
+        <LockedFrame v-if="lockedBy(object.id)" :rect="object" :peer="lockedBy(object.id)!" />
+      </template>
+      <RemoteCursor v-for="peer in peers" :key="peer.id" :peer="peer" :scale="scale" />
     </InfiniteCanvas>
     <ObjectContextBar
       v-if="selectedObject"
@@ -85,6 +102,7 @@ function onEdit(object: BoardObject) {
       @change="changes => updateStyle(selectedObject!.id, changes)"
     />
     <ObjectToolbar @add="onAdd" />
+    <PresenceAvatars :following="following" @follow="toggleFollow" />
     <NuxtLink
       to="/"
       aria-label="Back to all boards"
