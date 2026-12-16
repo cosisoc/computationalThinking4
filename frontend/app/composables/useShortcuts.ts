@@ -72,6 +72,8 @@ export function useShortcuts(selectedId: Ref<string | null>, editingId: Ref<stri
 
   function onKeyDown(event: KeyboardEvent) {
     if (editingId.value || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
+    // In an open menu, the arrow keys move through the menu, not the object.
+    if (event.target instanceof Element && event.target.closest('[role=menu]')) return
     const shortcut = shortcuts.find(({ keys }) => keys.some(combo => matches(combo, event)))
     if (!shortcut) return
     event.preventDefault()

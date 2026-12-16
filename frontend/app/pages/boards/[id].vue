@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import type { BoardObject, GestureMode, ObjectTemplate, Rect } from '~/types/canvas-object'
+import type { BoardObject, GestureMode, ObjectTemplate, Rect, StickyNoteObject } from '~/types/canvas-object'
 import type { Viewport } from '~/types/live'
 import { House as HouseIcon } from '@lucide/vue'
 import { CircleShape, PlainText, StickyNote } from '#components'
@@ -12,7 +12,7 @@ const VARIANTS: Record<BoardObject['type'], Component> = {
   'circle': CircleShape,
 }
 
-const { objects, load, close, addObject, resizeObject, updateText, updateStyle } = useBoard()
+const { objects, load, close, addObject, addCopy, summarize, resizeObject, updateText, updateStyle } = useBoard()
 const { peers, followingId, sendCursor, hideCursor, sendViewport, sendSelection, follow } = usePresence()
 const board = await useBoards().getBoard(useRoute().params.id as string)
 if (board) await load(board.id)
@@ -45,7 +45,8 @@ const lockedIds = computed(() => new Set(Object.values(peers.value).map(peer => 
 function onGrab(object: BoardObject, event: PointerEvent, mode: GestureMode) {
   if (lockedIds.value.has(object.id)) return
   selectedId.value = object.id
-  if (editingId.value !== object.id) gesture.start(event, object, mode)
+  // Only the left button drags; the right one opens the menu.
+  if (event.button === 0 && editingId.value !== object.id) gesture.start(event, object, mode)
 }
 
 // New objects appear in the middle of the visible area and open straight into editing if they have text.
@@ -93,6 +94,31 @@ function onEdit(object: BoardObject) {
   selectedId.value = object.id
   if ('text' in object) editingId.value = object.id
 }
+
+// The summary becomes a new sticky note to the right of the original, in the same look.
+// It takes a few seconds; whoever has left the board by then gets no note on the next one.
+const summarizing = ref(false)
+let left = false
+onBeforeUnmount(() => (left = true))
+
+async function onSummarize(note: StickyNoteObject) {
+  if (summarizing.value) return
+  summarizing.value = true
+  try {
+    const text = await summarize(board!.id, note.text)
+    if (left) return
+    // The original may have been moved in the meantime.
+    const source = (objects.value.find(object => object.id === note.id) ?? note) as StickyNoteObject
+    addCopy({ ...source, text, x: source.x + source.width + GRID_SIZE, height: Math.min(source.width, source.height) })
+  }
+  catch (error) {
+    console.error(error)
+    if (!left) window.alert('Das Zusammenfassen hat nicht geklappt. Versuch es noch einmal.')
+  }
+  finally {
+    summarizing.value = false
+  }
+}
 </script>
 
 <template>
@@ -115,6 +141,7 @@ function onEdit(object: BoardObject) {
         @edit="onEdit(object)"
         @edit-end="editingId = null"
         @text="(text: string) => updateText(object.id, text)"
+        @summarize="onSummarize(object as StickyNoteObject)"
         @resize="(rect: Rect) => resizeObject(object.id, rect)"
       />
       <RemoteSelections />
@@ -126,6 +153,9 @@ function onEdit(object: BoardObject) {
       :style="contextBarPosition"
       @change="changes => updateStyle(selectedObject!.id, changes)"
     />
+    <p v-if="summarizing" role="status" class="fixed left-1/2 top-6 -translate-x-1/2 rounded-xl border bg-white px-4 py-2 text-sm shadow-lg">
+      Wird zusammengefasst …
+    </p>
     <ObjectToolbar @add="onAdd" />
     <PresenceBar />
     <NuxtLink

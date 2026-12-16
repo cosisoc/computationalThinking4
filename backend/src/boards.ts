@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { liveMembers } from './live.js'
 import { type Env, requireBoardMember } from './middleware.js'
 import { addMember, deleteBoard, findProfileByEmail, getBoard, insertBoard, listBoards, listObjects, renameBoard } from './storage.js'
+import { summarize } from './summarizer.js'
 
 // REST routes for the boards and for loading the objects on one board.
 // Changing objects goes through the live connection (see live.ts).
@@ -61,4 +62,13 @@ boards.get('/:id/objects', async (c) => {
   const boardId = c.req.param('id')
   if (!(await getBoard(boardId))) return c.json({ error: 'Board not found' }, 404)
   return c.json(await listObjects(boardId))
+})
+
+// Only returns the summary. The frontend turns it into a new sticky note over the live connection.
+boards.post('/:id/summarize', async (c) => {
+  const { text } = await c.req.json()
+  if (typeof text !== 'string' || !text.trim()) return c.json({ error: 'Summary needs a text' }, 400)
+  const summary = await summarize(text)
+  if (!summary) return c.json({ error: 'No summary received' }, 502)
+  return c.json({ summary })
 })

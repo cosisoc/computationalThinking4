@@ -71,6 +71,12 @@ export function useBoard() {
     return id
   }
 
+  // Only fetches the summary; the AI runs in the backend, where the API key is.
+  async function summarize(boardId: string, text: string) {
+    const { summary } = await api<{ summary: string }>(`/boards/${boardId}/summarize`, { method: 'POST', body: { text } })
+    return summary
+  }
+
   function removeObject(id: string) {
     change({ type: 'delete', id })
   }
@@ -97,5 +103,5 @@ export function useBoard() {
     updateObject(id, changes)
   }
 
-  return { objects: readonly(objects), load, close, addObject, addCopy, removeObject, moveObject, resizeObject, updateText, updateStyle }
+  return { objects: readonly(objects), load, close, addObject, addCopy, summarize, removeObject, moveObject, resizeObject, updateText, updateStyle }
 }
